@@ -175,9 +175,10 @@ export async function POST(request: NextRequest) {
 
     console.log(`[Zapier Webhook] New lead processed: ${finalType}:${finalId} - ${fullName || email || phone}`);
 
-    // Fire-and-forget push notification — don't let push failure block the response
+    // Awaited (errors swallowed): Vercel can freeze the function once it responds,
+    // and an un-awaited push never reaches the owner.
     const merged = finalType === "quote";
-    sendAdminPush({
+    await sendAdminPush({
       title: isReturning
         ? "🔁 Returning lead re-submitted"
         : merged

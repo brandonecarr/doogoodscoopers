@@ -16,6 +16,7 @@ import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import prisma from "@/lib/prisma";
 import type { LeadSource } from "@prisma/client";
 import { sendAdminPush } from "@/lib/web-push";
+import { notify } from "@/lib/notify";
 import { isOptOutMessage, recordOptOut } from "@/lib/sms-optout";
 import { normalizePhoneNumber } from "@/lib/quo";
 
@@ -187,6 +188,8 @@ export async function processInboundText(msg: InboundText): Promise<{ success: b
     isKnownCustomer = !!customer;
   }
 
+  let alerted = false;
+
   // No client/customer match → attach the reply to a LEAD (the /admin CRM). Matches
   // QuoteLead first, then AdLead, by phone; logs a LeadMessage + notifies admins.
   if (!matchedClientId && !isKnownCustomer && normalizedFrom && msg.messageId) {
@@ -241,14 +244,38 @@ export async function processInboundText(msg: InboundText): Promise<{ success: b
           (nameRow as { firstName?: string | null } | null)?.firstName ||
           (nameRow as { fullName?: string | null } | null)?.fullName ||
           normalizedFrom;
-        sendAdminPush({
+        // Awaited on purpose: Vercel may freeze the function the moment the
+        // webhook responds, so a fire-and-forget push often never leaves.
+        await notify({
+          type: "lead_replied",
           title: "💬 Lead replied",
           body: `${name}: ${msg.body.slice(0, 60)}`,
-          url: `/admin/${match.path}/${match.id}`,
-          tag: `lead-msg-${match.id}`,
-        }).catch(console.error);
+          link: `/admin/${match.path}/${match.id}`,
+          push: true,
+        });
+        alerted = true;
       }
     }
+  }
+
+  // Texts to the iPhone line that aren't from a lead: a customer, or a number we
+  // don't know. The Quo app alerts the owner itself for the office line, but
+  // nothing else does for the iPhone, so every inbound text there gets an alert.
+  if (!alerted && msg.provider === "iphone" && normalizedFrom) {
+    const cand = phoneCandidates(normalizedFrom);
+    const customer = await prisma.sweepandgoCustomer.findFirst({
+      where: { OR: [{ cellPhone: { in: cand } }, { homePhone: { in: cand } }] },
+      orderBy: { active: "desc" },
+      select: { id: true, firstName: true, lastName: true },
+    });
+    const who = customer ? [customer.firstName, customer.lastName].filter(Boolean).join(" ").trim() || normalizedFrom : normalizedFrom;
+    await notify({
+      type: "lead_replied",
+      title: customer ? "💬 Customer texted" : "💬 New text to the iPhone line",
+      body: `${who}: ${msg.body.slice(0, 60)}`,
+      link: customer ? `/admin/customers/${customer.id}` : "/admin/customers",
+      push: true,
+    });
   }
 
   // Opt-out: a lead replied STOP → add to do-not-contact and archive every
@@ -266,7 +293,7 @@ export async function processInboundText(msg: InboundText): Promise<{ success: b
     ]);
     const archived = results.reduce((n, r) => n + r.count, 0);
     console.log(`${tag(msg.provider)} Opt-out (${keyword}) from ${normalizedFrom} — archived ${archived} lead(s)`);
-    sendAdminPush({
+    await sendAdminPush({
       title: "🚫 Lead opted out (STOP)",
       body: `${normalizedFrom} replied ${keyword} — archived ${archived} lead${archived === 1 ? "" : "s"}`,
       url: "/admin/leads",

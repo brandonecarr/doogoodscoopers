@@ -47,6 +47,8 @@ export async function notify(input: NotifyInput): Promise<void> {
   }
 
   if (push) {
-    sendAdminPush({ title, body: body || "", url: link || "/admin", tag: dedupeKey || type }).catch(() => {});
+    // Awaited: a serverless function may be frozen as soon as it responds, and a
+    // push that hasn't been handed to Apple/Google by then is simply lost.
+    await sendAdminPush({ title, body: body || "", url: link || "/admin", tag: dedupeKey || type }).catch((e) => console.error("[notify] push failed:", e));
   }
 }

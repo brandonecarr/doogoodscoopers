@@ -260,7 +260,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ success: true, lead_id: lead.id, type: "out_of_area", duplicate: true });
       }
 
-      sendAdminPush({
+      await sendAdminPush({
         title: "📍 New Out-of-Area Lead",
         body: `${fullName || phone} — ${zipCode}`,
         url: `/admin/out-of-area/${lead.id}`,
@@ -415,7 +415,7 @@ export async function POST(request: NextRequest) {
         await linkInstagramConversion(lead.id, (data.tracking_field as string) || null, { firstName, lastName, email, phone, zipCode }).catch(() => {});
         if (returning) {
           await recordReengagement({ type: "quote", id: lead.id, createdAt: lead.createdAt }, { message: "🔁 Returning lead — ran a new quote on the website." }).catch((e) => console.error("[SweepAndGo] reengagement failed:", e));
-          sendAdminPush({ title: "🔁 Returning lead re-quoted", body: displayName, url: `/admin/quote-leads/${lead.id}`, tag: `requote-${lead.id}` }).catch(console.error);
+          await sendAdminPush({ title: "🔁 Returning lead re-quoted", body: displayName, url: `/admin/quote-leads/${lead.id}`, tag: `requote-${lead.id}` }).catch(console.error);
         }
         console.log(`[SweepAndGo] Quote lead deduped/updated: ${lead.id} — ${displayName}${returning ? " (returning)" : ""}`);
         return NextResponse.json({ success: true, lead_id: lead.id, type: "quote", deduped: true, returning });
@@ -433,7 +433,7 @@ export async function POST(request: NextRequest) {
         source: "DooGoodScoopers Quote",
       });
 
-      sendAdminPush({
+      await sendAdminPush({
         title: "📋 New Quote Lead",
         body: `${displayName}${zipCode ? ` — ${zipCode}` : ""}`,
         url: `/admin/quote-leads/${lead.id}`,
