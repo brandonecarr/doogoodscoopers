@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Zap, Check } from "lucide-react";
 
-// "Start now" for a drip recipient who is waiting on their next message: skips the
+// "Send Next" for a drip recipient who is waiting on their next message: skips the
 // rest of the wait. The drip cron sends it on its next run (about a minute), and
 // the following message's delay counts from that send.
 export function RecipientStartNowButton({ campaignId, recipientId, timeZone }: { campaignId: string; recipientId: string; timeZone: string }) {
@@ -55,7 +55,7 @@ export function RecipientStartNowButton({ campaignId, recipientId, timeZone }: {
       title="Skip the wait and send this contact's next message now. The message after it then counts down from this send."
     >
       {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Zap className="w-3 h-3" />}
-      Start now
+      Send Next
     </button>
   );
 }
