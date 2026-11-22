@@ -7,6 +7,7 @@ import prisma from "@/lib/prisma";
 import type { LeadSource } from "@prisma/client";
 import { CampaignPauseToggle } from "@/components/admin/CampaignPauseToggle";
 import { RecipientStopButton } from "@/components/admin/RecipientStopButton";
+import { RecipientStartNowButton } from "@/components/admin/RecipientStartNowButton";
 import { AddCustomersButton } from "@/components/admin/AddCustomersButton";
 import { CampaignActivateButton } from "@/components/admin/CampaignActivateButton";
 import { loadSendWindow } from "@/lib/send-window";
@@ -34,6 +35,11 @@ function fmt(d: Date | null, timeZone: string) {
     timeZone,
     timeZoneName: "short",
   });
+}
+
+/** True while a recipient's next message is still in the future (page is force-dynamic). */
+function stillWaiting(nextSendAt: Date | null): boolean {
+  return !!nextSendAt && nextSendAt.getTime() > Date.now();
 }
 
 function humanDelay(min: number) {
@@ -85,6 +91,8 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
   const deliveredByLead = new Map(sentPerLead.map((g) => [g.leadId, g._count._all]));
 
   const totalSteps = campaign.steps.length;
+  // "Start now" only makes sense while the drip is running and the wait isn't over.
+  const canStartNow = isDrip && !isDraft && campaign.active;
   const counts = recipients.reduce<Record<string, number>>((a, r) => ((a[r.status] = (a[r.status] || 0) + 1), a), {});
   const trigger = ((campaign.audienceFilter as { leadTypes?: string[] } | null)?.leadTypes) || [];
   const isWinback = isDrip && isWinbackCampaign(campaign.audienceFilter);
@@ -290,10 +298,15 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
                       ) : (
                         <td className="py-2 pr-4 text-gray-500" suppressHydrationWarning>{fmt(r.sentAt, timeZone)}</td>
                       )}
-                      <td className="py-2 text-right">
-                        {r.status === "ACTIVE" || r.status === "PENDING" || r.status === "STOPPED" ? (
-                          <RecipientStopButton campaignId={campaign.id} recipientId={r.id} stopped={r.status === "STOPPED"} />
-                        ) : null}
+                      <td className="py-2 text-right whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1.5 justify-end">
+                          {canStartNow && r.status === "ACTIVE" && r.currentStep < totalSteps && stillWaiting(r.nextSendAt) ? (
+                            <RecipientStartNowButton campaignId={campaign.id} recipientId={r.id} timeZone={timeZone} />
+                          ) : null}
+                          {r.status === "ACTIVE" || r.status === "PENDING" || r.status === "STOPPED" ? (
+                            <RecipientStopButton campaignId={campaign.id} recipientId={r.id} stopped={r.status === "STOPPED"} />
+                          ) : null}
+                        </span>
                       </td>
                     </tr>
                   );
