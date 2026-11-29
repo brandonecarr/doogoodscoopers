@@ -10,7 +10,7 @@ import { applyJobWebhook } from "@/lib/tv-sweepandgo";
 import { syncCustomersForEvent } from "@/lib/sweepandgo-customer-sync";
 import { requestBillingRefresh } from "@/lib/sweepandgo-billing";
 import { requestSubscriptionRefresh } from "@/lib/sweepandgo-subscriptions";
-import { recordReengagement } from "@/lib/lead-duplicates";
+import { recordReengagement, isActiveCustomerByPhone } from "@/lib/lead-duplicates";
 import { isOptedOut } from "@/lib/sms-optout";
 
 // Room for a webhook-triggered customer sync (20s settle + ~2 API pages) after responding.
@@ -385,7 +385,11 @@ export async function POST(request: NextRequest) {
         // new quote. Sweep&Go delivers each webhook 2–3×, so the 6h window also
         // keeps repeats from re-triggering.
         const lastSeen = existingLead.lastActivityAt ?? existingLead.createdAt;
-        const returning = Date.now() - lastSeen.getTime() > 6 * 60 * 60 * 1000 && !(await isOptedOut(existingLead.phone));
+        // A CURRENT customer using the quote form is not a returning lead; a former one is.
+        const returning =
+          Date.now() - lastSeen.getTime() > 6 * 60 * 60 * 1000 &&
+          !(await isOptedOut(existingLead.phone)) &&
+          !(await isActiveCustomerByPhone(existingLead.phone));
         // Enrich, never erase: the API-poll cron creates the lead fast without a
         // zip (the free_quotes API omits it); the webhook carries zip/address/
         // city, so fill those in — but keep whatever we already have if this

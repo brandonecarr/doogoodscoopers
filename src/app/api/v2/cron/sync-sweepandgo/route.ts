@@ -4,7 +4,7 @@ import { sendAdminPush } from "@/lib/web-push";
 import { syncContactToQuo } from "@/lib/quo";
 import { optedOutKeys } from "@/lib/sms-optout";
 import { recordSngCall } from "@/lib/sweepandgo-usage";
-import { recordReengagement } from "@/lib/lead-duplicates";
+import { recordReengagement, isActiveCustomerByPhone } from "@/lib/lead-duplicates";
 
 // Daily safety net for Sweep&Go free quotes.
 //
@@ -110,14 +110,17 @@ export async function GET(request: NextRequest) {
   // A repeat quote from a phone we already have RESURFACES that lead instead of
   // creating a duplicate; a genuinely new phone creates a lead.
   const existing = await prisma.quoteLead.findMany({
-    select: { id: true, phone: true, createdAt: true, notes: true, status: true },
+    select: { id: true, phone: true, createdAt: true, lastActivityAt: true, returnedAt: true, convertedAt: true, notes: true, status: true },
   });
-  const byKey = new Map<string, { id: string; createdAt: Date; notes: string | null; status: string }>();
+  // `seenAt` = the latest moment we already know about for this lead: created, last
+  // activity, last return, or signup. A quote older than that is not news.
+  const byKey = new Map<string, { id: string; createdAt: Date; seenAt: Date; notes: string | null; status: string }>();
   for (const l of existing) {
     const k = phoneKey(l.phone);
     if (!k) continue;
     const prev = byKey.get(k);
-    if (!prev || l.createdAt > prev.createdAt) byKey.set(k, { id: l.id, createdAt: l.createdAt, notes: l.notes, status: l.status });
+    const seenAt = new Date(Math.max(l.createdAt.getTime(), l.lastActivityAt?.getTime() ?? 0, l.returnedAt?.getTime() ?? 0, l.convertedAt?.getTime() ?? 0));
+    if (!prev || l.createdAt > prev.createdAt) byKey.set(k, { id: l.id, createdAt: l.createdAt, seenAt, notes: l.notes, status: l.status });
   }
   const optedOut = await optedOutKeys();
 
@@ -135,9 +138,15 @@ export async function GET(request: NextRequest) {
       // Only act on a quote NEWER than what we've already recorded for this
       // lead. Otherwise the same quote — which lingers in the lookback window
       // for ~30 min — would re-bump/re-notify every minute.
-      if (new Date(q.created_at) <= existingLead.createdAt) continue;
-      // (A converted lead quoting again is a former customer coming back — still returning;
-      // the drip send loop skips anyone who is an ACTIVE Sweep&Go customer.)
+      // "Recorded" means anything we know happened since: the website wizard and the
+      // webhook log a re-quote on lastActivityAt/returnedAt without moving createdAt,
+      // and a signup sets convertedAt. Comparing against createdAt alone made this
+      // daily run treat yesterday's quote-then-signup as a fresh return: it un-archived
+      // the new customer's lead, reset their signup date and restarted the returning drip.
+      if (new Date(q.created_at) <= existingLead.seenAt) continue;
+      // A CURRENT customer pricing something on the quote form is not a returning lead.
+      // (A FORMER customer quoting again still is.)
+      if (await isActiveCustomerByPhone(q.cell_phone_number)) continue;
       const note = `Re-quoted ${new Date().toLocaleDateString("en-US")}`;
       const lead = await prisma.quoteLead.update({
         where: { id: existingLead.id },
@@ -165,7 +174,7 @@ export async function GET(request: NextRequest) {
         url: `/admin/quote-leads/${lead.id}`,
         tag: `requote-${lead.id}`,
       }).catch(console.error);
-      byKey.set(k, { id: lead.id, createdAt: lead.createdAt, notes: lead.notes, status: "NEW" });
+      byKey.set(k, { id: lead.id, createdAt: lead.createdAt, seenAt: new Date(), notes: lead.notes, status: "NEW" });
       bumped++;
       continue;
     }
@@ -201,7 +210,7 @@ export async function GET(request: NextRequest) {
       url: `/admin/quote-leads/${lead.id}`,
       tag: `quote-lead-${lead.id}`,
     }).catch(console.error);
-    byKey.set(k, { id: lead.id, createdAt: lead.createdAt, notes: lead.notes, status: "NEW" });
+    byKey.set(k, { id: lead.id, createdAt: lead.createdAt, seenAt: new Date(), notes: lead.notes, status: "NEW" });
     inserted++;
     insertedNames.push(`${lead.firstName} ${lead.phone}`);
   }

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, Zap, Users, CheckCircle2, StopCircle, Clock, Pencil, Mail, MessageSquare, RotateCcw } from "lucide-react";
-import { isWinbackCampaign } from "@/lib/drip";
+import { isWinbackCampaign, isReturningCampaign } from "@/lib/drip";
 import { winbackResults } from "@/lib/former-customers";
 import prisma from "@/lib/prisma";
 import type { LeadSource } from "@prisma/client";
@@ -53,6 +53,7 @@ const channelLabel: Record<string, string> = { sms: "default line", iphone: "iPh
 const audienceLabel: Record<string, string> = {
   quote: "Quote Form", manual: "Manual", meta: "Meta Ads", outofarea: "Out of Area", commercial: "Commercial",
   customers: "Customers", former_customers: "Former customers (win-back)",
+  abandoned_quotes: "Abandoned website quotes (quoted, no signup)",
   returning: "Returning leads", "returning-meta": "Returning Meta lead", "returning-quote": "Returning quote-form lead",
 };
 
@@ -94,7 +95,11 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
   // "Start now" only makes sense while the drip is running and the wait isn't over.
   const canStartNow = isDrip && !isDraft && campaign.active;
   const counts = recipients.reduce<Record<string, number>>((a, r) => ((a[r.status] = (a[r.status] || 0) + 1), a), {});
-  const trigger = ((campaign.audienceFilter as { leadTypes?: string[] } | null)?.leadTypes) || [];
+  const allTriggers = ((campaign.audienceFilter as { leadTypes?: string[] } | null)?.leadTypes) || [];
+  // A returning-lead drip enrolls ONLY people who come back; any plain audience ticked
+  // alongside it (e.g. "Quote Form") is ignored by enrollment, so don't show it as if it applied.
+  const isReturning = isDrip && isReturningCampaign(campaign.audienceFilter);
+  const trigger = isReturning ? allTriggers.filter((t) => t.startsWith("returning")) : allTriggers;
   const isWinback = isDrip && isWinbackCampaign(campaign.audienceFilter);
   const cameBack = isWinback ? await winbackResults(id, campaign.createdAt) : [];
   const wonBack = cameBack.reduce((n, p) => n + p.monthlyRevenue, 0);
@@ -140,6 +145,7 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
               <p className="text-[#9C9CB0] text-[12.5px] mt-2">
                 Audience: {trigger.map((t) => audienceLabel[t] || t).join(", ") || "—"} · stops on reply: {campaign.stopOnReply ? "yes" : "no"} · texts from: {channelLabel[campaign.channel] || "default line"}
                 {isWinback ? " · stops when they sign back up" : ""}
+                {isReturning ? " · only people who come back join this one; first-time quote leads go to the abandoned-quotes drip" : ""}
               </p>
             )}
           </div>
