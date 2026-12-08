@@ -130,16 +130,29 @@ export function styleLinks(html: string, styles: GlobalStyles): string {
   });
 }
 
+/** Phone size for a text/title block that sets `style.mobileSize`: [font px, line-height px], line height at the block's own ratio. */
+function mobileSizeOf(styles: GlobalStyles, block: Block): [number, number] | null {
+  if (block.type !== "text" && block.type !== "title") return null;
+  const m = block.style.mobileSize;
+  if (!m || m <= 0) return null;
+  const t = textStyleOf(styles, block, block.style);
+  return [Math.round(m), Math.round(m * t.lineHeight)];
+}
+const mobileSizeClass = (styles: GlobalStyles, block: Block) => {
+  const m = mobileSizeOf(styles, block);
+  return m ? ` dgs-ms-${m[0]}-${m[1]}` : "";
+};
+
 // ── Blocks ───────────────────────────────────────────────────────────────────
 
 export function renderBlock(block: Block, styles: GlobalStyles): string {
   switch (block.type) {
     case "title": {
       const tag = `h${block.level}`;
-      return `<${tag} class="dgs-t" style="${css(textCss(styles, block, block.style, block.align))}">${styleLinks(block.html, styles)}</${tag}>`;
+      return `<${tag} class="dgs-t${mobileSizeClass(styles, block)}" style="${css(textCss(styles, block, block.style, block.align))}">${styleLinks(block.html, styles)}</${tag}>`;
     }
     case "text":
-      return `<div class="dgs-t" style="${css(textCss(styles, block, block.style, block.align))}">${styleLinks(block.html, styles)}</div>`;
+      return `<div class="dgs-t${mobileSizeClass(styles, block)}" style="${css(textCss(styles, block, block.style, block.align))}">${styleLinks(block.html, styles)}</div>`;
     case "dynamic": {
       const value = `{{${block.token}}}`;
       return `<div class="dgs-t" style="${css(textCss(styles, block, block.style, block.align))}">${esc(block.prefix)}${value}${esc(block.suffix)}</div>`;
@@ -287,6 +300,16 @@ function mobileTitleCss(design: Design): string {
   return big ? `\n    h1.dgs-t{font-size:30px !important;line-height:36px !important;}` : "";
 }
 
+/** Mobile rules for blocks with their own phone font size (`style.mobileSize`): one per distinct size. Listed after the h1 rule so it wins there too. */
+function mobileSizeCss(design: Design): string {
+  const seen = new Map<string, [number, number]>();
+  for (const s of design.sections) for (const c of s.columns) for (const b of c.blocks) {
+    const m = mobileSizeOf(design.styles, b);
+    if (m) seen.set(`${m[0]}-${m[1]}`, m);
+  }
+  return [...seen].map(([k, [size, lh]]) => `\n    .dgs-t.dgs-ms-${k}{font-size:${size}px !important;line-height:${lh}px !important;}`).join("");
+}
+
 /** The dark-mode rules, every declaration !important so it beats the inline styles. */
 export function darkRules(design: Design): { selectors: string[]; decl: string }[] {
   const d = darkOf(design.styles);
@@ -384,7 +407,7 @@ ${googleFontLink(design)}
     .dgs-mobile{display:block !important;max-height:none !important;}
     tr.dgs-mobile{display:table-row !important;}
     td.dgs-mobile{display:table-cell !important;}
-    td.dgs-stack{display:block !important;width:100% !important;padding-left:0 !important;padding-right:0 !important;}${stackGapCss(design)}${mobileTitleCss(design)}
+    td.dgs-stack{display:block !important;width:100% !important;padding-left:0 !important;padding-right:0 !important;}${stackGapCss(design)}${mobileTitleCss(design)}${mobileSizeCss(design)}
   }${darkCss(design)}
 </style>
 </head>

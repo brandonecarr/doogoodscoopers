@@ -50,6 +50,8 @@ export interface TextStyle {
   italic?: boolean;
   letterSpacing?: number;
   uppercase?: boolean;
+  /** Font size on phones, for display type that is too wide at its desktop size (line height keeps the same ratio). */
+  mobileSize?: number;
 }
 
 export interface TitleBlock extends Box { type: "title"; html: string; level: 1 | 2 | 3; align: Align; style: TextStyle }
