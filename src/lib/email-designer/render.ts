@@ -242,6 +242,43 @@ function blockCell(block: Block, styles: GlobalStyles): string {
   return wrapCondition(body, block);
 }
 
+/**
+ * Side-by-side columns drawn as cards (a background or a border) share one height, whatever
+ * is in them. Cells in a table row are always the same height, so in that case the card's
+ * look goes on the column cell itself instead of a table inside it (which is only as tall
+ * as its own content). The gap becomes a spacer cell. Columns with a margin or paint behind
+ * the margin keep the nested layout, because a cell cannot carry both.
+ */
+export function equalHeightColumns(section: Section): boolean {
+  return (
+    section.columns.length > 1 &&
+    section.columns.some((c) => !!c.background || !!c.border) &&
+    section.columns.every((c) => isZero(c.margin) && !c.outer?.background && !c.outer?.border)
+  );
+}
+
+function equalHeightCell(column: Column, section: Section, styles: GlobalStyles, index: number): string {
+  const gap = section.columnGap;
+  const stacks = section.stackOnMobile;
+  const style = css({
+    width: `${column.width}%`,
+    "vertical-align": column.vAlign,
+    padding: isZero(column.padding) ? null : pad(column.padding),
+    "background-color": column.background || null,
+    ...radiusDecl(column.radius, column.radiusCorners),
+    ...borderDecl(column.border),
+  });
+  // dgs-stack-eq: goes block-level on phones and keeps its own padding (unlike dgs-stack, which zeroes the gap padding).
+  const cls = ["dgs-col", stacks ? "dgs-stack-eq" : "", darkClass(column), visibilityClass(column.visibility)].filter(Boolean).join(" ");
+  // The spacer is the column gap on desktop and the stacked gap on phones (hidden there when no stacked gap is set).
+  const spacer = index > 0 && (gap || (stacks && section.stackGap))
+    ? // The inner div gives the cell a minimum width: percentage-width columns would otherwise squeeze an empty spacer to nothing.
+      `<td${stacks ? ` class="dgs-gap"` : ""} width="${gap}" style="width:${px(gap)};min-width:${px(gap)};font-size:0;line-height:0;"><div style="width:${px(gap)};height:1px;font-size:0;line-height:0;">&nbsp;</div></td>`
+    : "";
+  const cell = `${spacer}<td class="${cls}" width="${column.width}%" valign="${column.vAlign}"${column.background ? ` bgcolor="${column.background}"` : ""} style="${style}">${column.blocks.map((b) => blockCell(b, styles)).join("\n")}</td>`;
+  return wrapCondition(cell, column);
+}
+
 function columnCell(column: Column, section: Section, styles: GlobalStyles, index: number): string {
   const gap = section.columnGap;
   const first = index === 0, last = index === section.columns.length - 1;
@@ -255,10 +292,12 @@ function columnCell(column: Column, section: Section, styles: GlobalStyles, inde
 
 export function renderSection(section: Section, styles: GlobalStyles): string {
   const cls = visibilityClass(section.visibility);
-  const cols = section.columns.map((c, i) => columnCell(c, section, styles, i)).join("");
+  const equal = equalHeightColumns(section);
+  const cols = section.columns.map((c, i) => (equal ? equalHeightCell(c, section, styles, i) : columnCell(c, section, styles, i))).join("");
   const gapCls = section.stackOnMobile && section.stackGap ? ` dgs-sg-${Math.round(section.stackGap)}` : "";
   const outerCss = css(marginCss(section));
-  const inner = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="dgs-cols${gapCls}"><tr>${cols}</tr></table>`;
+  // Equal-height cells carry their own border and corners, which need the separate border model.
+  const inner = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="dgs-cols${gapCls}"${equal ? ` style="border-collapse:separate;border-spacing:0;"` : ""}><tr>${cols}</tr></table>`;
   const row = `<tr${cls ? ` class="${cls}"` : ""}><td${outerCss ? ` style="${outerCss}"` : ""}>${boxTable(section, inner, section.background ? "dgs-sec" : "")}</td></tr>`;
   return wrapCondition(row, section);
 }
@@ -287,7 +326,7 @@ export function googleFontLink(design: Design): string {
 /** Mobile rules for sections with a stacked gap: one per distinct gap size. */
 export function stackGapCss(design: Design): string {
   const gaps = [...new Set(design.sections.filter((s) => s.stackOnMobile && s.stackGap).map((s) => Math.round(s.stackGap!)))];
-  return gaps.map((g) => `\n    .dgs-sg-${g} .dgs-col-gap{padding-bottom:${g}px !important;}`).join("");
+  return gaps.map((g) => `\n    .dgs-sg-${g} .dgs-col-gap{padding-bottom:${g}px !important;}\n    .dgs-sg-${g} td.dgs-gap{display:block !important;width:100% !important;height:${g}px !important;}`).join("");
 }
 
 /**
@@ -407,7 +446,9 @@ ${googleFontLink(design)}
     .dgs-mobile{display:block !important;max-height:none !important;}
     tr.dgs-mobile{display:table-row !important;}
     td.dgs-mobile{display:table-cell !important;}
-    td.dgs-stack{display:block !important;width:100% !important;padding-left:0 !important;padding-right:0 !important;}${stackGapCss(design)}${mobileTitleCss(design)}${mobileSizeCss(design)}
+    td.dgs-stack{display:block !important;width:100% !important;padding-left:0 !important;padding-right:0 !important;}
+    td.dgs-stack-eq{display:block !important;width:100% !important;box-sizing:border-box !important;}
+    td.dgs-gap{display:none !important;}${stackGapCss(design)}${mobileTitleCss(design)}${mobileSizeCss(design)}
   }${darkCss(design)}
 </style>
 </head>

@@ -5,7 +5,7 @@ import { ArrowUp, ArrowDown, Copy, Trash2, Move, Eye, EyeOff, Bookmark } from "l
 import {
   type Design, type Section, type Column, type Block, type Selection, type BrandLibrary, type Box, nodeName,
 } from "@/lib/email-designer/model";
-import { textCss, linkCss, pad, borderCss, borderDecl, radiusDecl, socialIconUrl, SOCIAL_LABEL, darkCssText, darkClass, marginCss } from "@/lib/email-designer/render";
+import { textCss, linkCss, pad, borderCss, borderDecl, radiusDecl, socialIconUrl, SOCIAL_LABEL, darkCssText, darkClass, marginCss, equalHeightColumns } from "@/lib/email-designer/render";
 import { sampleTokens } from "@/lib/sample-tokens";
 import { RichText } from "./RichText";
 
@@ -203,6 +203,9 @@ export function Canvas(p: CanvasProps) {
     if (hidden && previewing) return null;
     const stacked = device === "mobile" && section.stackOnMobile;
     const gap = section.columnGap;
+    // Side-by-side cards share one height in the email; show the same here by letting the card fill its column.
+    const equal = !stacked && equalHeightColumns(section);
+    const justify = column.vAlign === "middle" ? "center" : column.vAlign === "bottom" ? "flex-end" : "flex-start";
     return (
       <div
         key={column.id}
@@ -220,7 +223,7 @@ export function Canvas(p: CanvasProps) {
         onClick={(e) => { e.stopPropagation(); p.onSelect({ kind: "column", id: column.id }); }}
       >
         {label(column, "column")}
-        <div className={`dgs-box ${darkClass(column)}`} style={{ ...boxStyle(column), minHeight: column.blocks.length ? undefined : 48 }}>
+        <div className={`dgs-box ${darkClass(column)}`} style={{ ...boxStyle(column), minHeight: column.blocks.length ? undefined : 48, ...(equal ? { flex: "1 1 auto", display: "flex", flexDirection: "column" as const, justifyContent: justify } : {}) }}>
           {column.blocks.map((b, bi) => blockEl(b, column, bi))}
           {zone({ kind: "block", columnId: column.id, index: column.blocks.length }, `z-${column.id}-end`)}
           {!column.blocks.length && !p.dragging && <div className="dgs-empty">Drop a block here</div>}
@@ -246,7 +249,7 @@ export function Canvas(p: CanvasProps) {
           {label(section, "section")}
           {toolbar(section, "section")}
           <div className={`dgs-box ${section.background ? "dgs-sec" : ""} ${darkClass(section)}`} style={boxStyle(section)}>
-            <div style={{ display: "flex", flexDirection: stacked ? "column" : "row", alignItems: section.vAlign === "middle" ? "center" : section.vAlign === "bottom" ? "flex-end" : "stretch", gap: stacked ? section.stackGap || 0 : 0 }}>
+            <div style={{ display: "flex", flexDirection: stacked ? "column" : "row", alignItems: !stacked && equalHeightColumns(section) ? "stretch" : section.vAlign === "middle" ? "center" : section.vAlign === "bottom" ? "flex-end" : "stretch", gap: stacked ? section.stackGap || 0 : 0 }}>
               {section.columns.map((c, i) => columnEl(c, section, i))}
             </div>
           </div>
