@@ -3,16 +3,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
-import { ChevronLeft, ChevronRight, GripHorizontal, Loader2, Minus, Phone, RotateCcw, Settings2 } from "lucide-react";
-import { CALL_SCRIPT_TOKENS, isCallLeadRoute, type CallLead, type CallStep } from "@/lib/call-script-shared";
+import { Check, ChevronLeft, ChevronRight, CornerDownRight, GripHorizontal, Loader2, Minus, Phone, RotateCcw, Settings2 } from "lucide-react";
+import { CALL_SCRIPT_END, CALL_SCRIPT_TOKENS, isCallLeadRoute, resolveCallTarget, type CallLead, type CallStep } from "@/lib/call-script-shared";
 
 /**
  * The floating call script. Mounted once in the admin layout; it shows itself only on a
  * lead's own page (quote, ad, Instagram and canvasser leads) and stays put while the
  * caller scrolls the profile. Sections come from /admin/call-script.
  *
+ * A section can end in answer buttons ("Yes" / "No" …) that each lead to a different
+ * section, so the script branches with the conversation. Back retraces the path taken.
+ *
  * Remembered in the browser: where the window was dragged and whether it is minimized
- * (for every lead), and the current section and quote choices (per lead, for the tab).
+ * (for every lead), and the path through the script and quote choices (per lead, for the tab).
  */
 
 // Sweep&Go prices 1, 2, 3 and "4 or more" dogs, the same choices as the website quote.
@@ -74,7 +77,8 @@ export function CallScriptWindow() {
   const leadKey = lead ? `${lead.route}/${lead.id}` : "";
 
   const [loaded, setLoaded] = useState<{ key: string; steps: CallStep[]; lead: CallLead } | null>(null);
-  const [idx, setIdx] = useState(0);
+  // The sections visited, in order; the last one is showing. steps.length = the end of the script.
+  const [path, setPath] = useState<number[]>([0]);
   const [min, setMin] = useState(false);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const [quote, setQuote] = useState<Quote>({ zip: "", dogs: "", freq: "" });
@@ -105,11 +109,20 @@ export function CallScriptWindow() {
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { steps?: CallStep[]; lead?: CallLead | null } | null) => {
         if (cancelled || !d?.lead || !Array.isArray(d.steps)) return;
-        const savedStep = Number(store.get("session", `dgs.callScript.step:${key}`) || 0);
+        const steps = d.steps;
+        let p: number[] = [0];
+        try {
+          const raw = store.get("session", `dgs.callScript.path:${key}`);
+          const ids = raw ? (JSON.parse(raw) as unknown) : null;
+          if (Array.isArray(ids)) {
+            const mapped = ids.map((id) => (id === CALL_SCRIPT_END ? steps.length : steps.findIndex((s) => s.id === id))).filter((i) => i >= 0);
+            if (mapped.length) p = mapped;
+          }
+        } catch { /* ignore */ }
         let q: Quote = { zip: d.lead.zipCode, dogs: DOGS.includes(d.lead.numberOfDogs) ? d.lead.numberOfDogs : Number(d.lead.numberOfDogs) > 4 ? "4" : "", freq: d.lead.frequencyKey };
         try { const s = store.get("session", `dgs.callScript.quote:${key}`); if (s) q = { ...q, ...(JSON.parse(s) as Partial<Quote>) }; } catch { /* ignore */ }
         setLoaded({ key, steps: d.steps, lead: d.lead });
-        setIdx(Number.isFinite(savedStep) ? Math.min(Math.max(0, savedStep), Math.max(0, d.steps.length - 1)) : 0);
+        setPath(p);
         setQuote(q);
         setPrice({ status: "idle" });
         setLastPrice(null);
@@ -119,13 +132,23 @@ export function CallScriptWindow() {
   }, [lead]);
 
   const active = loaded && loaded.key === leadKey ? loaded : null;
-  const steps = active?.steps ?? [];
-  const step = steps[Math.min(idx, steps.length - 1)];
+  const steps = useMemo(() => active?.steps ?? [], [active]);
+  const idx = Math.min(path[path.length - 1] ?? 0, steps.length);
+  const atEnd = idx >= steps.length;
+  const step: CallStep | undefined = steps[idx];
 
-  const go = useCallback((n: number) => {
-    setIdx(n);
-    if (leadKey) store.set("session", `dgs.callScript.step:${leadKey}`, String(n));
-  }, [leadKey]);
+  const follow = useCallback((next: number[]) => {
+    setPath(next);
+    if (leadKey) store.set("session", `dgs.callScript.path:${leadKey}`, JSON.stringify(next.map((i) => steps[i]?.id ?? CALL_SCRIPT_END)));
+  }, [leadKey, steps]);
+  /** Show a section (or the end), remembering how we got there so Back can retrace it. */
+  const go = useCallback((n: number) => follow([...path, n].slice(-200)), [follow, path]);
+  const goTarget = useCallback((target: string | undefined) => {
+    const t = resolveCallTarget(steps, idx, target);
+    go(t === "end" ? steps.length : t);
+  }, [go, idx, steps]);
+  const back = useCallback(() => { if (path.length > 1) follow(path.slice(0, -1)); }, [follow, path]);
+  const restart = useCallback(() => follow([0]), [follow]);
 
   const setQuoteField = useCallback((patch: Partial<Quote>) => {
     setQuote((q) => {
@@ -221,7 +244,7 @@ export function CallScriptWindow() {
 
   const toggleMin = (v: boolean) => { setMin(v); store.set("local", "dgs.callScript.min", v ? "1" : "0"); };
 
-  if (!lead || !active || !step) return null;
+  if (!lead || !active || steps.length === 0) return null;
 
   const vars: Record<string, string> = {
     firstName: active.lead.firstName, name: active.lead.name, city: active.lead.city, zipCode: active.lead.zipCode,
@@ -230,7 +253,17 @@ export function CallScriptWindow() {
     quoteMonthly: lastPrice?.monthly != null ? money(lastPrice.monthly) : "",
   };
   const place: React.CSSProperties = pos ? { left: pos.x, top: pos.y } : { right: 16, bottom: 16 };
-  const last = idx >= steps.length - 1;
+  const visited = new Set(path);
+  const choices = step?.choices ?? [];
+  const nextTarget = step ? resolveCallTarget(steps, idx, step.next) : "end";
+  const targetTitle = (target: string) => {
+    const t = resolveCallTarget(steps, idx, target);
+    return t === "end" ? "End of script" : steps[t].title;
+  };
+  const answerTone = (label: string): React.CSSProperties =>
+    /^(yes|yeah|yep|sure|ok)/i.test(label.trim()) ? { background: "#E9F8EF", color: "#0F6B3A", borderColor: "#BFE8CF" }
+      : /^(no|nope|not)\b/i.test(label.trim()) ? { background: "#FDECEC", color: "#A12020", borderColor: "#F5C6C6" }
+        : { background: "#EDE7FF", color: "#4B2BC9", borderColor: "#D6CCFF" };
   const chip = (on: boolean) =>
     `px-2.5 py-1.5 rounded-[9px] text-[12.5px] font-semibold border transition-colors ${on ? "text-white border-transparent" : "bg-white text-[#3A3A48] border-[#E3E3EA] hover:border-[#B9A6FF]"}`;
 
@@ -246,7 +279,7 @@ export function CallScriptWindow() {
         >
           <span className="flex h-6 w-6 items-center justify-center rounded-full" style={{ background: "#8B6BFF" }}><Phone className="h-3.5 w-3.5" /></span>
           Call script
-          <span className="font-medium text-white/60">{idx + 1}/{steps.length}</span>
+          <span className="font-medium text-white/60">{atEnd ? "Done" : `${idx + 1}/${steps.length}`}</span>
         </button>
       </div>
     );
@@ -278,7 +311,7 @@ export function CallScriptWindow() {
 
       {/* Section picker */}
       <div className="flex items-center gap-2 border-b border-[#EEEEF2] px-3.5 py-2">
-        <span className="flex-shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold" style={{ background: "#EDE7FF", color: "#4B2BC9" }}>{idx + 1} of {steps.length}</span>
+        <span className="flex-shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold" style={{ background: "#EDE7FF", color: "#4B2BC9" }}>{atEnd ? "Done" : `${idx + 1} of ${steps.length}`}</span>
         <select
           value={idx}
           onChange={(e) => go(Number(e.target.value))}
@@ -286,14 +319,22 @@ export function CallScriptWindow() {
           aria-label="Jump to a section"
         >
           {steps.map((s, i) => <option key={s.id} value={i}>{s.title}</option>)}
+          {atEnd && <option value={steps.length}>End of script</option>}
         </select>
       </div>
 
       {/* Body */}
       <div className="min-h-[120px] flex-1 space-y-3 overflow-y-auto px-4 py-3.5">
-        {step.body.trim() && <ScriptText body={step.body} vars={vars} />}
+        {atEnd && (
+          <div className="rounded-[14px] px-4 py-5 text-center" style={{ background: "#F6F5FA" }}>
+            <span className="mx-auto mb-2 flex h-9 w-9 items-center justify-center rounded-full text-white" style={{ background: "#7C5CFC" }}><Check className="h-5 w-5" /></span>
+            <p className="text-[15px] font-bold text-[#101014]">End of the script</p>
+            <p className="mt-1 text-[13px] text-[#6B6B7B]">Add a note on the lead and set the status. Back returns to where you were.</p>
+          </div>
+        )}
+        {step?.body.trim() && <ScriptText body={step.body} vars={vars} />}
 
-        {step.type === "quote" && (
+        {step?.type === "quote" && (
           <div className="space-y-3 rounded-[14px] p-3" style={{ background: "#F6F5FA" }}>
             <div>
               <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-[#6B6B7B]">Dogs</p>
@@ -368,24 +409,50 @@ export function CallScriptWindow() {
             )}
           </div>
         )}
+
+        {choices.length > 0 && (
+          <div>
+            <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-[#6B6B7B]">Their answer</p>
+            <div className="flex flex-wrap gap-2">
+              {choices.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => goTarget(c.goto)}
+                  className="min-w-[110px] flex-1 rounded-[12px] border px-3 py-2 text-left transition hover:brightness-[0.97] active:scale-[0.99]"
+                  style={answerTone(c.label)}
+                >
+                  <span className="block text-[14.5px] font-bold leading-tight">{c.label}</span>
+                  <span className="mt-0.5 flex items-center gap-1 text-[11px] font-medium leading-tight opacity-80"><CornerDownRight className="h-3 w-3 flex-shrink-0" /><span className="truncate">{targetTitle(c.goto)}</span></span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Footer: Back / Next */}
       <div className="flex items-center gap-2 border-t border-[#EEEEF2] px-3.5 py-2.5">
-        <button type="button" onClick={() => go(Math.max(0, idx - 1))} disabled={idx === 0} className="inline-flex items-center gap-1 rounded-[11px] border border-[#E3E3EA] px-3 py-2 text-[13px] font-semibold text-[#3A3A48] hover:bg-[#F6F5FA] disabled:opacity-40">
+        <button type="button" onClick={back} disabled={path.length <= 1} className="inline-flex items-center gap-1 rounded-[11px] border border-[#E3E3EA] px-3 py-2 text-[13px] font-semibold text-[#3A3A48] hover:bg-[#F6F5FA] disabled:opacity-40">
           <ChevronLeft className="h-4 w-4" /> Back
         </button>
         <div className="flex flex-1 items-center justify-center gap-1" aria-hidden>
           {steps.map((s, i) => (
-            <button key={s.id} type="button" tabIndex={-1} onClick={() => go(i)} title={s.title} className="h-1.5 rounded-full transition-all" style={{ width: i === idx ? 18 : 6, background: i === idx ? "#7C5CFC" : i < idx ? "#C9BCFF" : "#E3E3EA" }} />
+            <button key={s.id} type="button" tabIndex={-1} onClick={() => go(i)} title={s.title} className="h-1.5 rounded-full transition-all" style={{ width: i === idx ? 18 : 6, background: i === idx ? "#7C5CFC" : visited.has(i) ? "#C9BCFF" : "#E3E3EA" }} />
           ))}
         </div>
-        {last ? (
-          <button type="button" onClick={() => go(0)} className="inline-flex items-center gap-1.5 rounded-[11px] border border-[#E3E3EA] px-3.5 py-2 text-[13px] font-semibold text-[#3A3A48] hover:bg-[#F6F5FA]">
+        {atEnd ? (
+          <button type="button" onClick={restart} className="inline-flex items-center gap-1.5 rounded-[11px] border border-[#E3E3EA] px-3.5 py-2 text-[13px] font-semibold text-[#3A3A48] hover:bg-[#F6F5FA]">
             <RotateCcw className="h-3.5 w-3.5" /> Start over
           </button>
+        ) : choices.length > 0 ? (
+          <span className="px-1 text-[12px] font-medium text-[#6B6B7B]">Pick their answer</span>
+        ) : nextTarget === "end" ? (
+          <button type="button" onClick={() => go(steps.length)} className="inline-flex items-center gap-1 rounded-[11px] px-4 py-2 text-[13px] font-bold text-white hover:brightness-110" style={{ background: "#7C5CFC" }}>
+            Finish <Check className="h-4 w-4" />
+          </button>
         ) : (
-          <button type="button" onClick={() => go(idx + 1)} className="inline-flex items-center gap-1 rounded-[11px] px-4 py-2 text-[13px] font-bold text-white hover:brightness-110" style={{ background: "#7C5CFC" }}>
+          <button type="button" onClick={() => go(nextTarget)} className="inline-flex items-center gap-1 rounded-[11px] px-4 py-2 text-[13px] font-bold text-white hover:brightness-110" style={{ background: "#7C5CFC" }}>
             Next <ChevronRight className="h-4 w-4" />
           </button>
         )}

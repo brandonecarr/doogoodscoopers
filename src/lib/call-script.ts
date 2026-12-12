@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import { cityFromZip } from "@/lib/geo/zipCity";
-import { CALL_SCRIPT_LIMITS, type CallStep, type CallLead, type CallLeadRoute } from "@/lib/call-script-shared";
+import { CALL_SCRIPT_END, CALL_SCRIPT_LIMITS, type CallChoice, type CallStep, type CallLead, type CallLeadRoute } from "@/lib/call-script-shared";
 
 export * from "@/lib/call-script-shared";
 
@@ -20,6 +20,15 @@ export const DEFAULT_CALL_SCRIPT: CallStep[] = [
   {
     id: "opening", title: "Opening", type: "script",
     body: "Hi, is this {{firstName}}?\n\nThis is ___ with DooGoodScoopers, the dog waste removal company here in {{city}}. I'm following up on your request for a quote. Did I catch you at an okay time?",
+    choices: [
+      { id: "opening-yes", label: "Yes", goto: "discovery" },
+      { id: "opening-no", label: "No", goto: "callback" },
+    ],
+  },
+  {
+    id: "callback", title: "Not a good time", type: "script",
+    body: "No problem at all. When would be a better time for a quick two-minute call?\n\nGreat, I'll call you back then. Talk soon, {{firstName}}.\n\nAfter the call: set a follow-up date on the lead.",
+    next: CALL_SCRIPT_END,
   },
   {
     id: "discovery", title: "Find out what they need", type: "script",
@@ -35,7 +44,16 @@ export const DEFAULT_CALL_SCRIPT: CallStep[] = [
   },
   {
     id: "close", title: "Ask for the start", type: "script",
-    body: "We have openings in {{city}} this week. Would you like me to get you on the schedule?\n\nIf yes: I'll text you a link to finish signing up. It takes about two minutes, and we'll confirm your first visit right after.",
+    body: "We have openings in {{city}} this week. Would you like me to get you on the schedule?",
+    choices: [
+      { id: "close-yes", label: "Yes", goto: "signup" },
+      { id: "close-no", label: "No / not sure", goto: "objections" },
+    ],
+  },
+  {
+    id: "signup", title: "They said yes", type: "script",
+    body: "Wonderful. I'll text you a link to finish signing up right now. It takes about two minutes, and we'll confirm your first visit right after.\n\nDo you have any questions before I send it?",
+    next: "wrap",
   },
   {
     id: "objections", title: "If they hesitate", type: "script",
@@ -52,20 +70,40 @@ const newId = () => Math.random().toString(36).slice(2, 10);
 /** Coerce anything (a saved value, a request body) into a clean list of sections. */
 export function cleanCallSteps(input: unknown): CallStep[] {
   if (!Array.isArray(input)) return [];
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
   const seen = new Set<string>();
   const out: CallStep[] = [];
   for (const raw of input.slice(0, CALL_SCRIPT_LIMITS.steps)) {
     if (!raw || typeof raw !== "object") continue;
     const r = raw as Record<string, unknown>;
-    let id = typeof r.id === "string" && r.id.trim() ? r.id.trim().slice(0, 40) : newId();
-    while (seen.has(id)) id = newId();
+    let id = str(r.id).trim().slice(0, 40) || newId();
+    while (seen.has(id) || id === CALL_SCRIPT_END) id = newId();
     seen.add(id);
+    const choices: CallChoice[] = [];
+    if (Array.isArray(r.choices)) {
+      for (const c of r.choices.slice(0, CALL_SCRIPT_LIMITS.choices)) {
+        if (!c || typeof c !== "object") continue;
+        const cr = c as Record<string, unknown>;
+        const label = str(cr.label).trim().slice(0, CALL_SCRIPT_LIMITS.choiceLabel);
+        if (!label) continue; // an answer with no label can't be shown as a button
+        choices.push({ id: str(cr.id).trim().slice(0, 40) || newId(), label, goto: str(cr.goto).trim().slice(0, 40) });
+      }
+    }
     out.push({
       id,
-      title: (typeof r.title === "string" ? r.title : "").trim().slice(0, CALL_SCRIPT_LIMITS.title) || "Untitled section",
+      title: str(r.title).trim().slice(0, CALL_SCRIPT_LIMITS.title) || "Untitled section",
       type: r.type === "quote" ? "quote" : "script",
-      body: (typeof r.body === "string" ? r.body : "").replace(/\r\n/g, "\n").slice(0, CALL_SCRIPT_LIMITS.body),
+      body: str(r.body).replace(/\r\n/g, "\n").slice(0, CALL_SCRIPT_LIMITS.body),
+      ...(choices.length ? { choices } : {}),
+      ...(str(r.next).trim() ? { next: str(r.next).trim().slice(0, 40) } : {}),
     });
+  }
+  // A target must be a section that exists (or the end). Anything else means "the next section".
+  const valid = (t: string | undefined) => (t && (t === CALL_SCRIPT_END || seen.has(t)) ? t : "");
+  for (const s of out) {
+    if (s.choices) s.choices = s.choices.map((c) => ({ ...c, goto: valid(c.goto) }));
+    const next = valid(s.next);
+    if (next) s.next = next; else delete s.next;
   }
   return out;
 }

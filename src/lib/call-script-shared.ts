@@ -4,9 +4,36 @@
  */
 
 export type CallStepType = "script" | "quote";
-export interface CallStep { id: string; title: string; type: CallStepType; body: string }
 
-export const CALL_SCRIPT_LIMITS = { steps: 30, title: 80, body: 6000 };
+/** Where a section leads: "" = the next section in the list, a section id, or CALL_SCRIPT_END. */
+export type CallTarget = string;
+export const CALL_SCRIPT_END = "@end";
+
+/** An answer button on a section ("Yes", "No", "Call back later"…) and where that answer leads. */
+export interface CallChoice { id: string; label: string; goto: CallTarget }
+
+export interface CallStep {
+  id: string; title: string; type: CallStepType; body: string;
+  /** If/then: the lead's possible answers. When present they replace the Next button. */
+  choices?: CallChoice[];
+  /** Where Next goes when there are no answer buttons. Lets a branch rejoin the main line or end the call. */
+  next?: CallTarget;
+}
+
+export const CALL_SCRIPT_LIMITS = { steps: 30, title: 80, body: 6000, choices: 6, choiceLabel: 40 };
+
+/**
+ * The section a target leads to from section `from`: its index, or "end" when the script is over.
+ * A target that no longer exists falls back to the next section in the list.
+ */
+export function resolveCallTarget(steps: CallStep[], from: number, target: CallTarget | undefined): number | "end" {
+  if (target === CALL_SCRIPT_END) return "end";
+  if (target) {
+    const i = steps.findIndex((s) => s.id === target);
+    if (i >= 0) return i;
+  }
+  return from + 1 < steps.length ? from + 1 : "end";
+}
 
 /** Tokens the script can use. The last two fill in once a quote has been run on the call. */
 export const CALL_SCRIPT_TOKENS: Array<{ token: string; label: string; means: string }> = [
