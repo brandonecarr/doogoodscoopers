@@ -27,6 +27,7 @@ const FREQS: Array<{ key: string; label: string }> = [
   { key: "once_a_month", label: "Monthly" },
   { key: "one_time", label: "One-time" },
 ];
+const DEFAULT_FREQ = "once_a_week";
 const WEEKS_PER_MONTH = 4.33; // Sweep&Go's basis, same as the website quote
 
 interface Quote { zip: string; dogs: string; freq: string }
@@ -119,8 +120,10 @@ export function CallScriptWindow() {
             if (mapped.length) p = mapped;
           }
         } catch { /* ignore */ }
-        let q: Quote = { zip: d.lead.zipCode, dogs: DOGS.includes(d.lead.numberOfDogs) ? d.lead.numberOfDogs : Number(d.lead.numberOfDogs) > 4 ? "4" : "", freq: d.lead.frequencyKey };
-        try { const s = store.get("session", `dgs.callScript.quote:${key}`); if (s) q = { ...q, ...(JSON.parse(s) as Partial<Quote>) }; } catch { /* ignore */ }
+        // The calculator always opens on Weekly (owner's call), whatever the lead asked for;
+        // the caller switches it if the lead wants something else.
+        let q: Quote = { zip: d.lead.zipCode, dogs: DOGS.includes(d.lead.numberOfDogs) ? d.lead.numberOfDogs : Number(d.lead.numberOfDogs) > 4 ? "4" : "", freq: DEFAULT_FREQ };
+        try { const s = store.get("session", `dgs.callScript.quote2:${key}`); if (s) q = { ...q, ...(JSON.parse(s) as Partial<Quote>) }; } catch { /* ignore */ }
         setLoaded({ key, steps: d.steps, lead: d.lead });
         setPath(p);
         setQuote(q);
@@ -153,7 +156,7 @@ export function CallScriptWindow() {
   const setQuoteField = useCallback((patch: Partial<Quote>) => {
     setQuote((q) => {
       const next = { ...q, ...patch };
-      if (leadKey) store.set("session", `dgs.callScript.quote:${leadKey}`, JSON.stringify(next));
+      if (leadKey) store.set("session", `dgs.callScript.quote2:${leadKey}`, JSON.stringify(next));
       return next;
     });
   }, [leadKey]);
