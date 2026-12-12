@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { AdminTopNav } from "@/components/admin/AdminTopNav";
 import { AdminPushProvider } from "@/components/admin/AdminPushProvider";
+import { CallScriptWindow } from "@/components/admin/CallScriptWindow";
 
 export default async function AdminDashboardLayout({
   children,
@@ -21,6 +22,8 @@ export default async function AdminDashboardLayout({
         <AdminTopNav email={session.email} />
         <main>{children}</main>
       </div>
+      {/* The phone call script: shows itself only on a lead's page. */}
+      <CallScriptWindow />
     </div>
   );
 }
