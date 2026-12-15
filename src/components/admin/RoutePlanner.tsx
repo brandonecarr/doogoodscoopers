@@ -5,7 +5,7 @@ import "mapbox-gl/dist/mapbox-gl.css";
 import { Dog, Wand2, Eraser, X, MapPin, Loader2, Info, ChevronDown, ChevronRight, Check, CalendarRange, Crosshair, RotateCcw, Droplets } from "lucide-react";
 import { pawSvg, type MapCustomer } from "./CustomerInfoPanels";
 import { DAY_NAMES, DAY_SHORT, parseServiceDays, serviceDaysLabel, frequencyLabel } from "@/lib/customer-schedule";
-import { DAY_ORDER, UNASSIGNED, dayColor, plannedDay, sprayInfo, SPRAY_COLOR, sprayLabel, weekParity, type SprayFreq } from "@/lib/route-plan";
+import { DAY_ORDER, UNASSIGNED, dayColor, plannedDay, plannedDays, sprayInfo, SPRAY_COLOR, sprayLabel, weekParity, type SprayFreq } from "@/lib/route-plan";
 
 // Lanes / chips: Mon-first work week, weekend, then Unassigned.
 const LANES = [...DAY_ORDER, UNASSIGNED];
@@ -17,6 +17,10 @@ const cityLabel = (c: MapCustomer) => {
   const parts = c.cityLine.split(",");
   return (parts.length > 1 ? parts[0].trim() : c.zipCode) || "—";
 };
+
+// A pin's fill: one color per visit day, so a twice-a-week customer's pin is half and half.
+const pinFill = (days: number[]) =>
+  days.length > 1 ? `linear-gradient(90deg, ${dayColor(days[0])} 50%, ${dayColor(days[1])} 50%)` : dayColor(days[0]);
 
 export function RoutePlanner({
   customers,
@@ -113,11 +117,11 @@ export function RoutePlanner({
   const byIdRef = useRef(byId); byIdRef.current = byId;
   const selectedRef = useRef(selected); selectedRef.current = selected;
 
-  // Group customers into lanes by their planned day.
+  // Group customers into lanes by their planned day. Twice-a-week customers are a stop on both days.
   const grouped = useMemo(() => {
     const g = new Map<number, MapCustomer[]>();
     for (const d of LANES) g.set(d, []);
-    for (const c of customers) g.get(plannedDay(c, assignments))!.push(c);
+    for (const c of customers) for (const d of plannedDays(c, assignments)) g.get(d)!.push(c);
     for (const arr of g.values()) arr.sort((a, b) => a.name.localeCompare(b.name));
     return g;
   }, [customers, assignments]);
@@ -218,7 +222,7 @@ export function RoutePlanner({
           el.style.cssText = "width:28px;height:28px;cursor:pointer;filter:drop-shadow(0 2px 4px rgba(0,0,0,.3))";
           const inner = document.createElement("div");
           inner.style.cssText = "width:28px;height:28px;border-radius:50% 50% 50% 6px;transform:rotate(45deg);display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-sizing:border-box";
-          inner.style.background = dayColor(plannedDay(c, as));
+          inner.style.background = pinFill(plannedDays(c, as));
           inner.innerHTML = `<img src="${pawSvg("#ffffff")}" style="width:12px;height:12px;transform:rotate(-45deg)"/>`;
           el.appendChild(inner);
           if (sprayInfo(c.subscriptionNames, c.cleanupFrequency)) {
@@ -265,9 +269,9 @@ export function RoutePlanner({
     for (const c of customers) {
       const entry = markersRef.current.get(c.id);
       if (!entry) continue;
-      const day = plannedDay(c, assignments);
-      entry.inner.style.background = dayColor(day);
-      entry.marker.getElement().style.display = visible.has(day) ? "" : "none";
+      const shown = plannedDays(c, assignments).filter((d) => visible.has(d));
+      if (shown.length) entry.inner.style.background = pinFill(shown);
+      entry.marker.getElement().style.display = shown.length ? "" : "none";
     }
   }, [assignments, visible, ready, customers]);
 
@@ -414,7 +418,9 @@ export function RoutePlanner({
             const arr = grouped.get(d) ?? [];
             const isOver = dragOver === d;
             const isCollapsed = collapsed.has(d);
-            const sprayCount = arr.filter((c) => sprayShown(c.id)).length;
+            // The visit the plan moves; a twice-a-week customer's other visit just shows here.
+            const isMain = (c: MapCustomer) => plannedDay(c, assignments) === d;
+            const sprayCount = arr.filter((c) => isMain(c) && sprayShown(c.id)).length;
             return (
               <div key={d} className="dgs-card overflow-hidden"
                 onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (dragOver !== d) setDragOver(d); if (isCollapsed) expand(d); }}
@@ -442,16 +448,18 @@ export function RoutePlanner({
                     </div>
                   ) : (
                     arr.map((c) => {
-                      const spray = sprayById.get(c.id);
+                      const main = isMain(c);
+                      const spray = main ? sprayById.get(c.id) : undefined;
+                      const visitDays = plannedDays(c, assignments);
                       return (
                       <div key={c.id} className="space-y-1.5">
                         {/* Scooping (service) card — draggable */}
-                        <div draggable
+                        <div draggable={main}
                           onDragStart={(e) => { setDragId(c.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", c.id); }}
                           onDragEnd={() => { setDragId(null); setDragOver(null); }}
                           onClick={() => { setSelected(c); flyTo(c); }}
                           onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, c); }}
-                          className={`dgs-tile px-2.5 py-2 cursor-grab active:cursor-grabbing transition-opacity ${dragId === c.id ? "opacity-40" : ""}`}>
+                          className={`dgs-tile px-2.5 py-2 ${main ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} transition-opacity ${dragId === c.id ? "opacity-40" : ""}`}>
                           <div className="flex items-center gap-2">
                             <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: dayColor(d) }} />
                             <p className="text-[13px] font-bold text-ink truncate flex-1">{c.name}</p>
@@ -463,6 +471,11 @@ export function RoutePlanner({
                           <p className="text-[10.5px] text-muted truncate pl-4">
                             {frequencyLabel(c.cleanupFrequency)} · real: {serviceDaysLabel(parseServiceDays(c.serviceDays))}
                           </p>
+                          {visitDays.length > 1 && (
+                            <p className="text-[10.5px] font-semibold text-iris-deep truncate pl-4">
+                              Also visited {visitDays.filter((x) => x !== d).map((x) => DAY_NAMES[x]).join(" & ")}
+                            </p>
+                          )}
                         </div>
                         {/* Sanitization-spray card — follows the customer's assigned day */}
                         {spray && sprayShown(c.id) && (

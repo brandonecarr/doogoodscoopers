@@ -35,6 +35,23 @@ export function plannedDay(
   return derived != null ? derived : UNASSIGNED;
 }
 
+/**
+ * Every day a customer is visited in the plan. Once-a-week customers have one day;
+ * a twice-a-week customer (real days "Monday,Thursday") keeps both visits. The first
+ * entry is always plannedDay() — the visit the planner moves. Planning that visit on a
+ * day that isn't one of their real days moves their first real day and keeps the rest.
+ */
+export function plannedDays(
+  customer: { id: string; serviceDays: string },
+  assignments: Record<string, number>,
+): number[] {
+  const main = plannedDay(customer, assignments);
+  if (main < 0) return [main];
+  const real = parseServiceDays(customer.serviceDays);
+  const others = real.includes(main) ? real.filter((d) => d !== main) : real.slice(1);
+  return [main, ...others];
+}
+
 /** Color for a planned day (or the unassigned gray). */
 export function dayColor(day: number): string {
   return day < 0 ? UNASSIGNED_COLOR : DAY_COLOR[day] ?? UNASSIGNED_COLOR;
